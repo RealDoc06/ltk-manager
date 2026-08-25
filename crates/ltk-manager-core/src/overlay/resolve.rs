@@ -10,6 +10,19 @@ use std::path::Path;
 const SCRIPTS_WAD: &str = "scripts.wad.client";
 const TFT_WAD: &str = "map22.wad.client";
 
+/// macOS-only WADs the client itself ships and reads at a platform-specific
+/// layout the overlay builder's cross-WAD hash matching doesn't know about.
+/// Windows-built skin mods can share a chunk hash with an asset in one of
+/// these (a texture or shader two platforms happen to store under the same
+/// path hash) and get cross-matched in, corrupting a Metal shader or the
+/// bootstrap config and crashing the client at the loading screen. Blocking
+/// them from patching entirely costs nothing: no mod content targets them.
+const MACOS_PLATFORM_WADS: &[&str] = &[
+    "bootstrap.macos.wad.client",
+    "shadercache.metal.wad.client",
+    "shaders.wad.client",
+];
+
 /// Resolve which locales mods' string overrides should be applied to.
 ///
 /// With the "all locales" setting on, every installed locale is patched.
@@ -73,6 +86,9 @@ pub(crate) fn resolve_blocked_wads(config: &Config, available_wads: &[String]) -
     if !config.patch_tft {
         blocked.push(TFT_WAD.to_string());
     }
+    if cfg!(target_os = "macos") {
+        blocked.extend(MACOS_PLATFORM_WADS.iter().map(|wad| wad.to_string()));
+    }
 
     blocked.sort();
     blocked.dedup();
@@ -82,6 +98,31 @@ pub(crate) fn resolve_blocked_wads(config: &Config, available_wads: &[String]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `resolve_blocked_wads` always adds `MACOS_PLATFORM_WADS` on a macOS
+    /// compile; the exact-match tests below list every *other* entry they
+    /// expect and run this over it, so they hold on both macOS and non-macOS
+    /// CI instead of only the platform they happened to be written on.
+    fn with_macos_wads(mut entries: Vec<String>) -> Vec<String> {
+        if cfg!(target_os = "macos") {
+            entries.extend(MACOS_PLATFORM_WADS.iter().map(|wad| wad.to_string()));
+        }
+        entries.sort();
+        entries.dedup();
+        entries
+    }
+
+    // Only meaningful on a macOS compile - `cfg!(target_os = "macos")` folds
+    // to `false` everywhere else, so this asserts nothing there. Runs for
+    // real on the macos-latest CI job.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn resolve_blocked_wads_always_blocks_macos_platform_wads() {
+        let result = resolve_blocked_wads(&Config::default(), &[]);
+        for wad in MACOS_PLATFORM_WADS {
+            assert!(result.contains(&wad.to_string()), "missing {wad}");
+        }
+    }
 
     #[test]
     fn resolve_blocked_wads_exact_lowercased_and_scripts_added_by_default() {
@@ -116,10 +157,10 @@ mod tests {
         let result = resolve_blocked_wads(&config, &available);
         assert_eq!(
             result,
-            vec![
+            with_macos_wads(vec![
                 "map11.en_us.wad.client".to_string(),
                 "map22.en_us.wad.client".to_string(),
-            ]
+            ])
         );
     }
 
@@ -139,7 +180,7 @@ mod tests {
             ..Config::default()
         };
         let result = resolve_blocked_wads(&config, &[]);
-        assert_eq!(result, vec!["keeper.wad.client".to_string()]);
+        assert_eq!(result, with_macos_wads(vec!["keeper.wad.client".to_string()]));
     }
 
     #[test]
@@ -159,6 +200,6 @@ mod tests {
         };
         let available = vec!["scripts.wad.client".to_string()];
         let result = resolve_blocked_wads(&config, &available);
-        assert_eq!(result, vec!["scripts.wad.client".to_string()]);
+        assert_eq!(result, with_macos_wads(vec!["scripts.wad.client".to_string()]));
     }
 }

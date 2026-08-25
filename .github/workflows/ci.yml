@@ -82,6 +82,22 @@ jobs:
         with: { components: rustfmt }
       - run: cargo fmt --all -- --check
 
+  # The macOS WAD-repair pass (crates/ltk-manager-core/src/overlay/
+  # macos_wad_repair.rs) is `#[cfg(target_os = "macos")]`, so the Linux `test`
+  # and `clippy` jobs above never build or run it - it needs its own runner.
+  macos-overlay:
+    name: macOS Overlay Compat
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test -p ltk-manager-core
+      - run: cargo clippy -p ltk-manager-core --all-targets -- -D warnings
+
   licenses:
     name: License Check
     runs-on: ubuntu-latest
