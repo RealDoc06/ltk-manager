@@ -17,6 +17,7 @@ use crate::overlay::OverlayBuild;
 use super::error::PatcherError;
 use super::events::PatcherEvents;
 use super::host::{HostConfig, HostLogLevel, PatcherHost};
+use super::macos::MacosSessionParams;
 use super::pipeline::IncidentPipeline;
 use super::recorder::GameRecorder;
 use super::session::{self, SessionError, SessionObserver};
@@ -34,6 +35,10 @@ pub struct SessionParams {
     pub patcher_binaries: PatcherBinaries,
     /// Where the session's incidents are written.
     pub incident_store: Arc<IncidentStore>,
+    /// Set on macOS builds only; `injector_exe`/`host_flags`/`should_elevate`
+    /// above are the Windows host's inputs and unused when this is `Some`.
+    /// Always `None` on Windows and Linux.
+    pub macos: Option<MacosSessionParams>,
 }
 
 /// Inputs moved into the background patcher thread.
@@ -49,6 +54,7 @@ pub struct PatcherThread {
     workshop_paths: Vec<PathBuf>,
     host_flags: u32,
     should_elevate: bool,
+    macos: Option<MacosSessionParams>,
 }
 
 impl PatcherThread {
@@ -89,6 +95,7 @@ impl PatcherThread {
             should_elevate,
             patcher_binaries,
             incident_store,
+            macos,
         } = params;
         let pipeline = Arc::new(IncidentPipeline::new(
             config.clone(),
@@ -115,6 +122,7 @@ impl PatcherThread {
             workshop_paths,
             host_flags,
             should_elevate,
+            macos,
         };
         patcher_state.thread_handle = Some(thread::spawn(move || session.run()));
         Ok(())
@@ -181,10 +189,18 @@ impl PatcherThread {
         }
     }
 
-    /// Run one injection session via the core orchestration, blocking until the
-    /// game exits or the caller stops, then reset state.
+    /// Run one injection session, blocking until the game exits or the caller
+    /// stops, then reset state.
     fn run_session(&self, overlay_prefix: String) {
         self.enter_patching(overlay_prefix.clone());
+
+        #[cfg(unix)]
+        if let Some(macos) = &self.macos {
+            self.run_macos_session(macos, &overlay_prefix);
+            self.reset_to_idle();
+            tracing::info!("Patcher thread exiting");
+            return;
+        }
 
         let host_config = HostConfig {
             prefix: overlay_prefix,
@@ -230,6 +246,39 @@ impl PatcherThread {
 
         self.reset_to_idle();
         tracing::info!("Patcher thread exiting");
+    }
+
+    /// The macOS side of [`Self::run_session`]. Reports through `self.events`
+    /// directly rather than through `self.observer` - the recorder and
+    /// incident pipeline classify Windows DLL/`r3dlog.txt` evidence, which the
+    /// fopen-hook helper has no equivalent of. macOS incident diagnostics are
+    /// future work, not a regression: today this platform has no patcher at
+    /// all, so no diagnostics for it either.
+    #[cfg(unix)]
+    fn run_macos_session(&self, macos: &MacosSessionParams, overlay_prefix: &str) {
+        let overlay_root = std::path::Path::new(overlay_prefix);
+        // The overlay build only ever writes what this session should serve,
+        // so the hook needs no wider read access than the overlay itself.
+        let allowed_root = overlay_root;
+
+        let result = super::macos::run_injection_session(
+            macos,
+            overlay_root,
+            allowed_root,
+            &self.stop_flag,
+            self.events.as_ref(),
+        );
+
+        match result {
+            Ok(()) => tracing::info!("macOS patcher helper stopped"),
+            Err(super::macos::HelperError::Stopped) => {
+                tracing::info!("macOS patcher helper stopped by request")
+            }
+            Err(error) => {
+                tracing::error!("macOS patcher helper failed: {error}");
+                self.events.error(AppError::Other(error.to_string()));
+            }
+        }
     }
 
     /// Move the session to patching against the overlay the build produced.

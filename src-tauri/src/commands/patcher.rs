@@ -112,6 +112,46 @@ fn resolve_resource(app_handle: &AppHandle, file_name: &str) -> AppResult<PathBu
     )))
 }
 
+/// Resolve the bundled macOS helper and the configured League install's game
+/// bundle/executable into what [`ltk_manager_core::patcher::macos::MacosSessionParams`]
+/// needs. Split out from `start_patcher_inner` because it's the one part of
+/// that function gated to macOS: `HELPER_EXE_NAME` and the rest of
+/// `patcher::macos`'s unix-only half don't exist on a Windows compile, so
+/// referencing them has to live behind a real `#[cfg]`, not a runtime `if`.
+#[cfg(target_os = "macos")]
+fn build_macos_session(
+    app_handle: &AppHandle,
+    league_path: Option<PathBuf>,
+) -> AppResult<ltk_manager_core::patcher::macos::MacosSessionParams> {
+    if std::env::consts::ARCH != "aarch64" {
+        return Err(PatcherError::UnsupportedPlatform.into());
+    }
+
+    let helper_exe =
+        resolve_resource(app_handle, ltk_manager_core::patcher::macos::HELPER_EXE_NAME)?;
+    let league_path = league_path.ok_or_else(|| {
+        AppError::ValidationFailed("League path is not configured".into())
+    })?;
+    let install = ltk_manager_core::patcher::macos::resolve_league_install(&league_path)
+        .ok_or_else(|| {
+            AppError::ValidationFailed(format!(
+                "Could not locate the League game bundle under {}",
+                league_path.display()
+            ))
+        })?;
+    tracing::debug!(
+        helper = %helper_exe.display(),
+        game_bundle = %install.game_bundle.display(),
+        "Resolved macOS patcher session"
+    );
+
+    Ok(ltk_manager_core::patcher::macos::MacosSessionParams {
+        helper_exe,
+        game_bundle: install.game_bundle,
+        game_executable: install.game_executable,
+    })
+}
+
 /// Start the patcher with the given configuration.
 ///
 /// Returns immediately after spawning a background thread that builds the overlay
@@ -150,13 +190,9 @@ pub(crate) fn start_patcher_inner(
     library: &State<ModLibraryState>,
     incidents: &State<IncidentStoreState>,
 ) -> AppResult<()> {
-    if cfg!(not(target_os = "windows")) {
+    if !cfg!(target_os = "windows") && !cfg!(target_os = "macos") {
         return Err(PatcherError::UnsupportedPlatform.into());
     }
-
-    tracing::debug!("Start patcher requested (external injector)");
-    let injector_exe = resolve_resource(app_handle, INJECTOR_EXE_NAME)?;
-    tracing::debug!("Using injector: {}", injector_exe.display());
 
     let stored_config = StoredPatcherConfig {
         flags: config.flags,
@@ -188,14 +224,6 @@ pub(crate) fn start_patcher_inner(
             .unwrap_or_else(|| "<unset>".to_string())
     );
 
-    let mut host_flags = config.flags.unwrap_or(0) as u32;
-    if !config_snapshot.enforce_skinhack_scan {
-        host_flags |= crate::patcher::host::hook_flags::OPT_OUT_AH_V1;
-    }
-    if config_snapshot.full_wad_scan {
-        host_flags |= crate::patcher::host::hook_flags::FULL_WAD_SCAN;
-    }
-
     // The client rewrites its own settings when it exits, so the preference is
     // re-applied at every start rather than once.
     if config_snapshot.disable_crash_reporting {
@@ -210,14 +238,56 @@ pub(crate) fn start_patcher_inner(
         }
     }
 
-    let should_elevate = ltk_manager_core::patcher::should_elevate(&config_snapshot);
+    // Windows drives `ltk_patcher_host.exe` over its own line protocol; the
+    // fields below are its inputs and stay at these neutral defaults on any
+    // other platform. `identify_paths` feeds `PatcherBinaries::identify`,
+    // which just wants *some* representative binaries to hash for
+    // diagnostics - the macOS branch below points it at the helper instead.
+    let mut injector_exe = PathBuf::new();
+    let mut host_flags = 0u32;
+    let mut should_elevate = false;
+    let mut identify_paths = (PathBuf::new(), PathBuf::new());
 
-    let dll_path = crate::commands::diagnostics::resolve_patcher_dll(app_handle)
-        .or_else(|| injector_exe.parent().map(|dir| dir.join(HOOK_DLL_NAME)))
-        .unwrap_or_else(|| PathBuf::from(HOOK_DLL_NAME));
+    if cfg!(target_os = "windows") {
+        tracing::debug!("Start patcher requested (external injector)");
+        injector_exe = resolve_resource(app_handle, INJECTOR_EXE_NAME)?;
+        tracing::debug!("Using injector: {}", injector_exe.display());
+
+        let mut flags = config.flags.unwrap_or(0) as u32;
+        if !config_snapshot.enforce_skinhack_scan {
+            flags |= crate::patcher::host::hook_flags::OPT_OUT_AH_V1;
+        }
+        if config_snapshot.full_wad_scan {
+            flags |= crate::patcher::host::hook_flags::FULL_WAD_SCAN;
+        }
+        host_flags = flags;
+
+        should_elevate = ltk_manager_core::patcher::should_elevate(&config_snapshot);
+
+        let dll_path = crate::commands::diagnostics::resolve_patcher_dll(app_handle)
+            .or_else(|| injector_exe.parent().map(|dir| dir.join(HOOK_DLL_NAME)))
+            .unwrap_or_else(|| PathBuf::from(HOOK_DLL_NAME));
+        identify_paths = (dll_path, injector_exe.clone());
+    }
+
+    // Apple Silicon only (see `build_macos_session`'s architecture check);
+    // `#[cfg(not(target_os = "macos"))]` provides the other arm so this
+    // compiles everywhere without a runtime `if` referencing macOS-only items.
+    #[cfg(target_os = "macos")]
+    let macos_session = Some(build_macos_session(
+        app_handle,
+        config_snapshot.league_path.clone(),
+    )?);
+    #[cfg(not(target_os = "macos"))]
+    let macos_session: Option<ltk_manager_core::patcher::macos::MacosSessionParams> = None;
+
+    if let Some(macos) = &macos_session {
+        identify_paths = (macos.helper_exe.clone(), macos.helper_exe.clone());
+    }
+
     let patcher_binaries = PatcherBinaries::identify(
-        &dll_path,
-        &injector_exe,
+        &identify_paths.0,
+        &identify_paths.1,
         option_env!("LTK_BUNDLED_DLL_HASH").unwrap_or_default(),
         option_env!("LTK_BUNDLED_HOST_HASH").unwrap_or_default(),
     );
@@ -247,6 +317,7 @@ pub(crate) fn start_patcher_inner(
             should_elevate,
             patcher_binaries,
             incident_store,
+            macos: macos_session,
         },
     )
 }

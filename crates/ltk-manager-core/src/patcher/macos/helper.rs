@@ -24,6 +24,8 @@ use uuid::Uuid;
 use crate::diagnostics::incident::OverlayOutcome;
 use crate::patcher::events::PatcherEvents;
 
+use super::types::{HelperError, MacosPreflight, MacosSessionParams};
+
 /// Bundled helper executable name (see `resolve_helper_path` in the Tauri
 /// shell for where this is looked up on disk).
 pub const HELPER_EXE_NAME: &str = "ltk-macos-patcher";
@@ -34,52 +36,6 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const IO_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const MACOS_UNIX_SOCKET_PATH_MAX: usize = 103;
 const MAX_HELPER_EVENT_BYTES: usize = 64 * 1024;
-
-/// What one session needs to drive the helper.
-pub struct MacosSessionParams {
-    /// Path to the bundled `ltk-macos-patcher` binary.
-    pub helper_exe: PathBuf,
-    /// The overlay directory built for this session (the fopen hook serves
-    /// game-relative reads from here first).
-    pub overlay_root: PathBuf,
-    /// Directory the hook is allowed to serve files from; must contain
-    /// `overlay_root`. Rejecting reads outside it is the helper's own
-    /// defense against a compromised overlay path.
-    pub allowed_root: PathBuf,
-    /// The League `.app` bundle root.
-    pub game_bundle: PathBuf,
-    /// Full path to the League game executable inside the bundle.
-    pub game_executable: PathBuf,
-}
-
-/// What `run_preflight` found about the target game build.
-pub struct MacosPreflight {
-    pub compatible: bool,
-    pub architecture: String,
-    pub signature: Option<String>,
-    pub reason: Option<String>,
-}
-
-/// A session-ending failure. Distinct from `PatcherEvents::error`, which is
-/// for conditions the *game* reported - this is the helper process itself.
-#[derive(Debug)]
-pub enum HelperError {
-    /// The caller's stop flag was set before the helper reported completion.
-    Stopped,
-    /// The helper failed to launch, misbehaved, or reported an error frame.
-    Failed { code: String, detail: String },
-}
-
-impl std::fmt::Display for HelperError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            HelperError::Stopped => write!(f, "stopped"),
-            HelperError::Failed { code, detail } => write!(f, "[{code}] {detail}"),
-        }
-    }
-}
-
-impl std::error::Error for HelperError {}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,6 +77,8 @@ struct StopRequest {
 /// approval prompt anyway.
 pub fn run_injection_session(
     params: &MacosSessionParams,
+    overlay_root: &Path,
+    allowed_root: &Path,
     stop: &AtomicBool,
     events: &dyn PatcherEvents,
 ) -> Result<(), HelperError> {
@@ -198,8 +156,8 @@ pub fn run_injection_session(
             version: PROTOCOL_VERSION,
             command: "start",
             token: &token,
-            overlay: &params.overlay_root,
-            allowed_root: &params.allowed_root,
+            overlay: overlay_root,
+            allowed_root,
             game_bundle: &params.game_bundle,
             game_executable: &params.game_executable,
             client_uid: uid,

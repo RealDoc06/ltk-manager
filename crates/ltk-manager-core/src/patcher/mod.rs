@@ -4,7 +4,9 @@ pub mod error;
 pub mod events;
 pub mod host;
 pub mod injector;
-#[cfg(unix)]
+// `macos::types` (plain data) compiles everywhere so `SessionParams` can hold
+// it unconditionally; `macos::helper` (the actual implementation) is gated to
+// unix targets inside the module itself.
 pub mod macos;
 pub mod pipeline;
 pub mod recorder;
