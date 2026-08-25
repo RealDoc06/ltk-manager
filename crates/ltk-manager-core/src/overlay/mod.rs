@@ -7,6 +7,8 @@
 
 mod artifacts;
 mod build;
+#[cfg(target_os = "macos")]
+mod macos_wad_repair;
 mod resolve;
 
 pub use build::{OverlayBuildInputs, OverlayBuildOutcome, build_overlay};
@@ -85,6 +87,14 @@ impl ModLibrary {
         tracing::info!("Overlay: blocked_wads count={}", blocked_wads.len());
         tracing::info!("Overlay: string_override_mode={:?}", string_override_mode);
 
+        // `game_dir` and `blocked_wads` are both moved into `inputs` below;
+        // the macOS repair pass runs after the build and needs its own
+        // copies, captured before the move.
+        #[cfg(target_os = "macos")]
+        let game_dir_path = game_dir.path().to_path_buf();
+        #[cfg(target_os = "macos")]
+        let blocked_wads_for_repair = blocked_wads.clone();
+
         let inputs = OverlayBuildInputs {
             game_dir: game_dir.into_path().try_into_utf8("game directory")?,
             overlay_root: overlay_root.clone().try_into_utf8("overlay root")?,
@@ -98,6 +108,12 @@ impl ModLibrary {
         let outcome = build_overlay(inputs, move |progress| {
             progress_events.emit(BackendEvent::OverlayProgress(progress));
         })?;
+
+        // Windows-built mods and the overlay writer produce WADs that are
+        // byte-valid on Windows but that the macOS client rejects (or
+        // crashes on) at mount or champion-load time; repair them in place.
+        #[cfg(target_os = "macos")]
+        macos_wad_repair::repair_overlay_wads(&overlay_root, &game_dir_path, &blocked_wads_for_repair)?;
 
         Ok(OverlayBuild {
             overlay_root,

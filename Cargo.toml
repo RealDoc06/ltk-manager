@@ -38,6 +38,7 @@ ltk_wad = { git = "https://github.com/LeagueToolkit/league-toolkit", rev = "2beb
 ltk_rst = "0.2.1"
 ltk_texture = "0.6.0"
 
+byteorder = "1.5"
 camino = "1.2"
 chrono = { version = "0.4", features = ["serde"] }
 flate2 = "1"
@@ -60,7 +61,9 @@ uuid = { version = "1", features = ["v4"] }
 walkdir = "2.5"
 webp = "0.3"
 windows-sys = "0.59"
+xxhash-rust = { version = "0.8", features = ["xxh3", "xxh64"] }
 zip = "2.2.0"
+zstd = "0.13"
 
 rmp-serde = "1"
 base64 = "0.22"
