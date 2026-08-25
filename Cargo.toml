@@ -1,5 +1,10 @@
 [workspace]
-members = ["src-tauri", "crates/ltk-manager-core"]
+members = ["src-tauri", "crates/ltk-manager-core", "macos-patcher"]
+# `macos-patcher` only builds on Apple Silicon (its build script compiles
+# macOS-only Mach-O sources); excluding it here keeps `cargo build`/`cargo
+# test`/`cargo clippy` without `-p` working on Linux and Windows. The macOS CI
+# job and `tauri build` on macOS opt in with `-p ltk-macos-patcher`.
+default-members = ["src-tauri", "crates/ltk-manager-core"]
 resolver = "2"
 
 [workspace.dependencies]
@@ -61,6 +66,10 @@ walkdir = "2.5"
 webp = "0.3"
 windows-sys = "0.59"
 zip = "2.2.0"
+
+# macOS-only (the Apple Silicon patcher helper); a target dependency in
+# `ltk-manager-core` and the sole dependency of `macos-patcher` besides serde.
+libc = "0.2"
 
 rmp-serde = "1"
 base64 = "0.22"

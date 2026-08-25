@@ -4,6 +4,8 @@ pub mod error;
 pub mod events;
 pub mod host;
 pub mod injector;
+#[cfg(unix)]
+pub mod macos;
 pub mod pipeline;
 pub mod recorder;
 pub mod session;

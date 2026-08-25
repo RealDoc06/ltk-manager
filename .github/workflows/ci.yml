@@ -82,6 +82,22 @@ jobs:
         with: { components: rustfmt }
       - run: cargo fmt --all -- --check
 
+  # `macos-patcher` is excluded from `workspace.default-members`, so none of
+  # the jobs above build or test it. Apple Silicon only - there is no Intel
+  # job, matching the helper's own `target_arch == "aarch64"` build gate.
+  macos-patcher:
+    name: macOS Patcher (Apple Silicon)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test -p ltk-macos-patcher -p ltk-manager-core
+      - run: cargo clippy -p ltk-macos-patcher -p ltk-manager-core --all-targets -- -D warnings
+
   licenses:
     name: License Check
     runs-on: ubuntu-latest

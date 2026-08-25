@@ -53,6 +53,12 @@ walkdir = { workspace = true }
 webp = { workspace = true }
 zip = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+# Used by the macOS patcher session (`patcher::macos`) for uid/euid checks.
+# Depending on it for all unix targets (not just macOS) lets that module
+# compile and unit-test on the Linux CI runner too.
+libc = { workspace = true }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
