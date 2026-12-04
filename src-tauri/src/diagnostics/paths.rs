@@ -75,6 +75,8 @@ fn free_disk_bytes(path: &Path) -> Option<u64> {
 }
 
 #[cfg(not(target_os = "windows"))]
+// `f_bavail` is u32 on macOS but u64 on Linux.
+#[allow(clippy::unnecessary_cast)]
 fn free_disk_bytes(path: &Path) -> Option<u64> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
