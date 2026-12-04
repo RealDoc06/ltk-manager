@@ -70,7 +70,9 @@ notify = { version = "7", default-features = false }
 notify-debouncer-mini = "0.5"
 walkdir = "2.5"
 
-reqwest = { version = "0.12", features = ["blocking"] }
+# 0.13 defaults to rustls + aws-lc-rs with the OS trust store (rustls-platform-verifier).
+reqwest = { version = "0.13", features = ["blocking"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum"] }
 url = "2"
 flate2 = "1"
 tar = "0.4"

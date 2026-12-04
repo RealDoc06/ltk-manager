@@ -19,11 +19,13 @@ mod setup;
 mod state;
 mod storage;
 mod strings;
+mod tls;
 mod tray;
 mod utils;
 mod workshop;
 
 fn main() {
+    tls::install_crypto_provider();
     let logging_guards = logging::init();
 
     tracing::info!("Starting LTK Manager v{}", env!("CARGO_PKG_VERSION"));
