@@ -1,3 +1,9 @@
+// Most of the patcher only builds for Apple Silicon; elsewhere (e.g. Linux CI) it is a stub.
+#![cfg_attr(
+    not(all(target_os = "macos", target_arch = "aarch64")),
+    allow(dead_code, unused_imports, unused_variables, unused_mut)
+)]
+
 use serde::{Deserialize, Serialize};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::fs;
